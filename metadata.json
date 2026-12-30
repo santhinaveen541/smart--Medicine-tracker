@@ -1,0 +1,6 @@
+{
+  "name": "MediTrack",
+  "description": "Smart medicine expiry and stock analyzer for healthcare inventory, expiry monitoring, stock transactions, smart alerts, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
