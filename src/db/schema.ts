@@ -8,21 +8,28 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
-export const users = pgTable('users', {
-  id: serial('id').primaryKey(),
-  uid: text('uid').notNull().unique(),
-  email: text('email').notNull().unique(),
-  fullName: text('full_name').notNull(),
-  role: text('role').notNull().default('pharmacist'), // 'admin' | 'pharmacist' | 'staff'
-  department: text('department').notNull().default('Main Pharmacy'),
-  phone: text('phone').default(''),
-  avatarUrl: text('avatar_url').default(''),
-  isActive: boolean('is_active').notNull().default(true),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: serial('id').primaryKey(),
+    uid: text('uid').notNull().unique(),
+    username: text('username'),
+    email: text('email').notNull().unique(),
+    passwordHash: text('password_hash'),
+    fullName: text('full_name').notNull(),
+    role: text('role').notNull().default('pharmacist'), // 'admin' | 'pharmacist' | 'staff'
+    department: text('department').notNull().default('Main Pharmacy'),
+    phone: text('phone').default(''),
+    avatarUrl: text('avatar_url').default(''),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('users_username_unique_idx').on(table.username)],
+);
 
 export const medicineCategories = pgTable('medicine_categories', {
   id: serial('id').primaryKey(),

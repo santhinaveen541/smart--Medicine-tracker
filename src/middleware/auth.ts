@@ -5,9 +5,12 @@ import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 
+import { verifySessionToken } from '../utils/authCrypto.ts';
+
 export interface DbUser {
   id: number;
   uid: string;
+  username: string | null;
   email: string;
   fullName: string;
   role: string;
@@ -18,6 +21,21 @@ export interface DbUser {
   createdAt: Date;
   updatedAt: Date;
 }
+
+export const publicUserColumns = {
+  id: users.id,
+  uid: users.uid,
+  username: users.username,
+  email: users.email,
+  fullName: users.fullName,
+  role: users.role,
+  department: users.department,
+  phone: users.phone,
+  avatarUrl: users.avatarUrl,
+  isActive: users.isActive,
+  createdAt: users.createdAt,
+  updatedAt: users.updatedAt,
+};
 
 export interface AuthRequest extends Request {
   firebaseUser?: DecodedIdToken;
@@ -33,7 +51,7 @@ export async function syncFirebaseUser(decoded: DecodedIdToken): Promise<DbUser>
 
   try {
     const existing = await db
-      .select()
+      .select(publicUserColumns)
       .from(users)
       .where(eq(users.uid, decoded.uid))
       .limit(1);
@@ -47,7 +65,7 @@ export async function syncFirebaseUser(decoded: DecodedIdToken): Promise<DbUser>
           updatedAt: new Date(),
         })
         .where(eq(users.id, existing[0].id))
-        .returning();
+        .returning(publicUserColumns);
       return updated[0] as DbUser;
     }
 
@@ -76,7 +94,7 @@ export async function syncFirebaseUser(decoded: DecodedIdToken): Promise<DbUser>
           updatedAt: new Date(),
         },
       })
-      .returning();
+      .returning(publicUserColumns);
 
     return inserted[0] as DbUser;
   } catch (error) {
@@ -100,6 +118,33 @@ export const requireAuth = async (
   if (!token) {
     res.status(401).json({ error: 'Authentication token is empty.' });
     return;
+  }
+
+  // First check HMAC-signed session token issued by manual registration/login
+  const sessionPayload = verifySessionToken(token);
+  if (sessionPayload) {
+    try {
+      const [dbUser] = await db
+        .select(publicUserColumns)
+        .from(users)
+        .where(eq(users.id, sessionPayload.sub))
+        .limit(1);
+      if (!dbUser || dbUser.uid !== sessionPayload.uid) {
+        res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
+        return;
+      }
+      if (!dbUser.isActive) {
+        res.status(403).json({ error: 'This account has been deactivated by an administrator.' });
+        return;
+      }
+      req.dbUser = dbUser as DbUser;
+      next();
+      return;
+    } catch (error) {
+      console.error('Session user lookup error:', error);
+      res.status(500).json({ error: 'Unable to verify session right now.' });
+      return;
+    }
   }
 
   try {

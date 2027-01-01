@@ -107,7 +107,10 @@ export function AdminPanelView({
                         <p className="font-semibold text-slate-900">
                           {u.fullName} {u.id === currentUser.id ? '(You)' : ''}
                         </p>
-                        <p className="text-xs text-slate-500">{u.email}</p>
+                        <p className="text-xs text-slate-500">
+                          {u.username ? `@${u.username} · ` : ''}
+                          {u.email}
+                        </p>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">{u.department}</td>
                       <td className="px-4 py-3.5">
@@ -347,7 +350,10 @@ export function SettingsView({ user, onSaveProfile }: SettingsViewProps) {
           </div>
           <div>
             <h2 className="font-display text-xl font-bold text-slate-900">{user.fullName}</h2>
-            <p className="text-sm text-slate-500">{user.email}</p>
+            <p className="text-sm text-slate-500">
+              {user.username ? `@${user.username} · ` : ''}
+              {user.email}
+            </p>
             <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] capitalize">
               <Shield className="h-3.5 w-3.5" aria-hidden="true" />
               {user.role} Access

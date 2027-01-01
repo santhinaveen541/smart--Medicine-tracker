@@ -3,6 +3,7 @@ import type { ExpiryStatus, StockHealthStatus } from '../utils/inventoryLogic.ts
 export interface UserProfile {
   id: number;
   uid: string;
+  username?: string | null;
   email: string;
   fullName: string;
   role: 'admin' | 'pharmacist' | 'staff';

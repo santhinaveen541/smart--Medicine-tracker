@@ -15,11 +15,12 @@ import {
 
 interface LandingPageProps {
   onGetStarted: () => void;
+  onSignIn: () => void;
   authLoading: boolean;
   authError: string | null;
 }
 
-export function LandingPage({ onGetStarted, authLoading, authError }: LandingPageProps) {
+export function LandingPage({ onGetStarted, onSignIn, authLoading, authError }: LandingPageProps) {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [vialsImgFailed, setVialsImgFailed] = useState(false);
 
@@ -68,11 +69,19 @@ export function LandingPage({ onGetStarted, authLoading, authError }: LandingPag
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
+              onClick={onSignIn}
+              disabled={authLoading}
+              className="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
               onClick={onGetStarted}
               disabled={authLoading}
               className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:opacity-60"
             >
-              <span>{authLoading ? 'Signing in...' : 'Get Started'}</span>
+              <span>Create Account</span>
             </button>
           </div>
         </div>
@@ -113,7 +122,7 @@ export function LandingPage({ onGetStarted, authLoading, authError }: LandingPag
                   disabled={authLoading}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-6 py-3 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] disabled:opacity-60"
                 >
-                  <span>{authLoading ? 'Opening Sign-In...' : 'Get Started with Google'}</span>
+                  <span>Create Account</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
                 <a
@@ -436,8 +445,8 @@ export function LandingPage({ onGetStarted, authLoading, authError }: LandingPag
                 Ready to reduce waste and prevent expired dispensing?
               </h2>
               <p className="mt-3 max-w-xl text-base text-slate-600">
-                Sign in with your Google account to access the full MediTrack workspace, pre-loaded
-                with a starter pharmacy catalog stored in PostgreSQL so you can test every module right away.
+                Create your MediTrack account with a username and password to access the full
+                workspace, pre-loaded with a starter pharmacy catalog stored in PostgreSQL.
               </p>
               <button
                 type="button"
@@ -445,7 +454,7 @@ export function LandingPage({ onGetStarted, authLoading, authError }: LandingPag
                 disabled={authLoading}
                 className="mt-7 inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
               >
-                <span>{authLoading ? 'Opening Sign-In...' : 'Open MediTrack Dashboard'}</span>
+                <span>Create Account</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>

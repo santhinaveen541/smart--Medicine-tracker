@@ -9,15 +9,30 @@ export const googleAuthProvider = new GoogleAuthProvider();
 export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
 export const logOut = () => signOut(auth);
 
+// Keep custom session tokens in memory only (never localStorage/sessionStorage).
+let activeSessionToken: string | null = null;
+
+export function setSessionToken(token: string | null): void {
+  activeSessionToken = token;
+}
+
+export function getSessionToken(): string | null {
+  return activeSessionToken;
+}
+
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  await auth.authStateReady();
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in to continue.');
-  }
-  const token = await user.getIdToken();
   const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${token}`);
+  if (activeSessionToken) {
+    headers.set('Authorization', `Bearer ${activeSessionToken}`);
+  } else {
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (!user) {
+      throw new Error('Please sign in to continue.');
+    }
+    const token = await user.getIdToken();
+    headers.set('Authorization', `Bearer ${token}`);
+  }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }

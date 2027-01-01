@@ -6,7 +6,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { CheckCircle2, AlertCircle, X } from 'lucide-react';
-import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase';
+import { auth, authFetch, getSessionToken, logOut, setSessionToken } from './lib/firebase';
+import {
+  AuthModal,
+  type ManualLoginPayload,
+  type ManualRegisterPayload,
+} from './components/AuthModal';
 import type {
   ActivityLogRecord,
   AppRoute,
@@ -39,9 +44,12 @@ interface ToastMessage {
 
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [sessionToken, setSessionTokenState] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'register' | 'login'>('register');
 
   const [dbUser, setDbUser] = useState<UserProfile | null>(null);
   const [route, setRoute] = useState<AppRoute>('dashboard');
@@ -120,8 +128,13 @@ export default function App() {
       setFirebaseUser(fbUser);
       setAuthReady(true);
       if (!fbUser) {
-        setDbUser(null);
-        setSummary(null);
+        if (!getSessionToken()) {
+          setDbUser(null);
+          setSummary(null);
+        }
+        return;
+      }
+      if (getSessionToken()) {
         return;
       }
       try {
@@ -136,27 +149,80 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleSignIn = async () => {
+  const openAuthModal = (mode: 'register' | 'login') => {
+    setAuthError(null);
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  };
+
+  const handleManualRegister = async (payload: ManualRegisterPayload) => {
     setAuthError(null);
     setAuthLoading(true);
     try {
-      await signInWithGoogle();
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Sign-in was canceled. Click Get Started when ready.');
-      } else {
-        setAuthError(err instanceof Error ? err.message : 'Google sign-in failed. Please try again.');
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data as { error?: string }).error ?? 'Unable to create account.');
       }
+      const { token, user } = data as { token: string; user: UserProfile };
+      setSessionToken(token);
+      setSessionTokenState(token);
+      setDbUser(user);
+      setAuthModalOpen(false);
+      showToast('success', `Welcome to MediTrack, ${user.fullName}!`);
+      await loadWorkspaceData(user);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleManualLogin = async (payload: ManualLoginPayload) => {
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data as { error?: string }).error ?? 'Invalid username/email or password.');
+      }
+      const { token, user } = data as { token: string; user: UserProfile };
+      setSessionToken(token);
+      setSessionTokenState(token);
+      setDbUser(user);
+      setAuthModalOpen(false);
+      showToast('success', `Signed in as ${user.fullName}.`);
+      await loadWorkspaceData(user);
     } finally {
       setAuthLoading(false);
     }
   };
 
   const handleSignOut = async () => {
-    await logOut();
+    setSessionToken(null);
+    setSessionTokenState(null);
+    setDbUser(null);
+    setSummary(null);
+    setMedicines([]);
+    setCategories([]);
+    setSuppliers([]);
+    setTransactions([]);
+    setExpiryAlerts([]);
+    setNotifications([]);
+    setAdminUsers([]);
+    setActivityLogs([]);
     setRoute('dashboard');
     setEditingMedicine(null);
+    if (firebaseUser) {
+      await logOut().catch(() => undefined);
+    }
   };
 
   const handleNavigate = (nextRoute: AppRoute) => {
@@ -330,13 +396,23 @@ export default function App() {
     );
   }
 
-  if (!firebaseUser || !dbUser) {
+  if ((!firebaseUser && !sessionToken) || !dbUser) {
     return (
-      <LandingPage
-        onGetStarted={() => void handleSignIn()}
-        authLoading={authLoading || (Boolean(firebaseUser) && !dbUser)}
-        authError={authError}
-      />
+      <>
+        <LandingPage
+          onGetStarted={() => openAuthModal('register')}
+          onSignIn={() => openAuthModal('login')}
+          authLoading={authLoading || (Boolean(firebaseUser) && !dbUser)}
+          authError={authError}
+        />
+        <AuthModal
+          open={authModalOpen}
+          initialMode={authModalMode}
+          onClose={() => setAuthModalOpen(false)}
+          onRegister={handleManualRegister}
+          onLogin={handleManualLogin}
+        />
+      </>
     );
   }
 

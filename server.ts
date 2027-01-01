@@ -1,8 +1,9 @@
 import express, { type Request, type Response } from 'express';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
 import { db } from './src/db/index.ts';
@@ -25,7 +26,17 @@ import {
   recordStockTransaction,
   syncInventoryAlerts,
 } from './src/db/services.ts';
-import { requireAuth, requireRole, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  publicUserColumns,
+  requireAuth,
+  requireRole,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
+import {
+  createSessionToken,
+  hashPassword,
+  verifyPassword,
+} from './src/utils/authCrypto.ts';
 import { buildCsvDocument, parseIsoDateUtc } from './src/utils/inventoryLogic.ts';
 
 dotenv.config();
@@ -109,6 +120,31 @@ const adminUserUpdateSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+const registerSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(100),
+  username: z
+    .string()
+    .trim()
+    .min(3, 'Username must be at least 3 characters.')
+    .max(32, 'Username must be 32 characters or fewer.')
+    .regex(
+      /^[a-zA-Z0-9._-]+$/,
+      'Username may only contain letters, numbers, dots, underscores, or hyphens.',
+    ),
+  email: z.string().trim().email('Please enter a valid email address.').max(160),
+  department: z.string().trim().min(2).max(100).optional().default('Main Pharmacy'),
+  phone: z.string().trim().max(40).optional().default(''),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters long.')
+    .max(128, 'Password must be 128 characters or fewer.'),
+});
+
+const loginSchema = z.object({
+  identifier: z.string().trim().min(1, 'Enter your username or email address.').max(160),
+  password: z.string().min(1, 'Enter your password.').max(128),
+});
+
 function parseIdParam(raw: string): number | null {
   const num = Number.parseInt(raw, 10);
   if (!Number.isFinite(num) || num <= 0 || String(num) !== raw) return null;
@@ -139,6 +175,144 @@ app.get('/api/health', (_req: Request, res: Response) => {
 });
 
 // Auth & Bootstrap
+app.post('/api/auth/register', async (req: Request, res: Response) => {
+  const parsed = registerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid registration details.' });
+    return;
+  }
+
+  const normalizedUsername = parsed.data.username.toLowerCase();
+  const normalizedEmail = parsed.data.email.toLowerCase();
+
+  try {
+    const existing = await db
+      .select({ id: users.id, email: users.email, username: users.username })
+      .from(users)
+      .where(or(eq(users.email, normalizedEmail), eq(users.username, normalizedUsername)))
+      .limit(1);
+
+    if (existing[0]) {
+      const conflictField =
+        existing[0].username === normalizedUsername ? 'username' : 'email address';
+      res.status(409).json({
+        error: `An account with that ${conflictField} already exists.`,
+      });
+      return;
+    }
+
+    const [{ count }] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(users);
+
+    const passwordHash = await hashPassword(parsed.data.password);
+    const localUid = `local_${crypto.randomUUID()}`;
+    const role = count === 0 ? 'admin' : 'pharmacist';
+    const department =
+      parsed.data.department?.trim() ||
+      (role === 'admin' ? 'Pharmacy Administration' : 'Main Pharmacy');
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid: localUid,
+        username: normalizedUsername,
+        email: normalizedEmail,
+        passwordHash,
+        fullName: parsed.data.fullName,
+        role,
+        department,
+        phone: parsed.data.phone,
+        isActive: true,
+      })
+      .returning(publicUserColumns);
+
+    await ensureStarterData(created.id, created.email);
+    await syncInventoryAlerts(false);
+
+    await logActivity({
+      userId: created.id,
+      userEmail: created.email,
+      action: 'USER_REGISTER',
+      entityType: 'user',
+      entityId: String(created.id),
+      details: `Registered manual account @${normalizedUsername} (${created.role}).`,
+    });
+
+    const token = createSessionToken({
+      sub: created.id,
+      uid: created.uid,
+      role: created.role,
+    });
+
+    res.status(201).json({ token, user: created });
+  } catch (error) {
+    handleRouteError(res, error, 'Unable to create account right now.');
+  }
+});
+
+app.post('/api/auth/login', async (req: Request, res: Response) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid sign-in details.' });
+    return;
+  }
+
+  const identifier = parsed.data.identifier.toLowerCase();
+
+  try {
+    const [account] = await db
+      .select({
+        ...publicUserColumns,
+        passwordHash: users.passwordHash,
+      })
+      .from(users)
+      .where(or(eq(users.email, identifier), eq(users.username, identifier)))
+      .limit(1);
+
+    if (!account || !account.passwordHash) {
+      res.status(401).json({ error: 'Invalid username/email or password.' });
+      return;
+    }
+
+    const valid = await verifyPassword(parsed.data.password, account.passwordHash);
+    if (!valid) {
+      res.status(401).json({ error: 'Invalid username/email or password.' });
+      return;
+    }
+
+    if (!account.isActive) {
+      res.status(403).json({ error: 'This account has been deactivated by an administrator.' });
+      return;
+    }
+
+    await ensureStarterData(account.id, account.email);
+    await syncInventoryAlerts(false);
+
+    await logActivity({
+      userId: account.id,
+      userEmail: account.email,
+      action: 'USER_LOGIN',
+      entityType: 'user',
+      entityId: String(account.id),
+      details: `Signed in via username/password.`,
+    });
+
+    const { passwordHash: _omit, ...safeUser } = account;
+    void _omit;
+
+    const token = createSessionToken({
+      sub: safeUser.id,
+      uid: safeUser.uid,
+      role: safeUser.role,
+    });
+
+    res.json({ token, user: safeUser });
+  } catch (error) {
+    handleRouteError(res, error, 'Unable to sign in right now.');
+  }
+});
+
 app.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const user = req.dbUser!;
@@ -170,7 +344,7 @@ app.put('/api/auth/profile', requireAuth, async (req: AuthRequest, res: Response
         updatedAt: new Date(),
       })
       .where(eq(users.id, req.dbUser!.id))
-      .returning();
+      .returning(publicUserColumns);
 
     await logActivity({
       userId: req.dbUser!.id,
@@ -953,19 +1127,7 @@ app.get('/api/reports/export', requireAuth, async (req: AuthRequest, res: Respon
 app.get('/api/admin/users', requireAuth, requireRole(['admin']), async (_req: AuthRequest, res: Response) => {
   try {
     const rows = await db
-      .select({
-        id: users.id,
-        uid: users.uid,
-        email: users.email,
-        fullName: users.fullName,
-        role: users.role,
-        department: users.department,
-        phone: users.phone,
-        avatarUrl: users.avatarUrl,
-        isActive: users.isActive,
-        createdAt: users.createdAt,
-        updatedAt: users.updatedAt,
-      })
+      .select(publicUserColumns)
       .from(users)
       .orderBy(desc(users.createdAt));
     res.json({ users: rows });
@@ -990,7 +1152,7 @@ app.patch('/api/admin/users/:id', requireAuth, requireRole(['admin']), async (re
     return;
   }
   try {
-    const [existing] = await db.select().from(users).where(eq(users.id, id));
+    const [existing] = await db.select(publicUserColumns).from(users).where(eq(users.id, id));
     if (!existing) {
       res.status(404).json({ error: 'User not found.' });
       return;
@@ -1004,7 +1166,7 @@ app.patch('/api/admin/users/:id', requireAuth, requireRole(['admin']), async (re
         updatedAt: new Date(),
       })
       .where(eq(users.id, id))
-      .returning();
+      .returning(publicUserColumns);
 
     await logActivity({
       userId: req.dbUser!.id,
